@@ -5,6 +5,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#fff8f5">
+
 <title>For Khushuu ♡</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -111,27 +112,38 @@ body {
   margin: 12px 0;
 }
 
+/* Pinterest-style masonry gallery */
 .gallery {
-  columns: 3 260px;
-  column-gap: 20px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+
+.gallery-column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
 }
 
 .tile {
-  display: inline-block;
   width: 100%;
-  margin: 0 0 20px;
-  break-inside: avoid;
   overflow: hidden;
   border-radius: 4px;
   background: #f5e9e6;
+  line-height: 0;
 }
 
 .tile img {
   display: block;
   width: 100%;
-  height: auto;
-  max-height: none;
-  object-fit: contain;
+  height: auto !important;
+  min-height: 0;
+  max-height: none !important;
+  aspect-ratio: auto !important;
+  object-fit: contain !important;
+  object-position: center;
   transition: transform .5s ease;
 }
 
@@ -140,10 +152,12 @@ body {
 }
 
 .loading {
+  grid-column: 1 / -1;
   text-align: center;
   color: var(--muted);
   padding: 35px;
   font-size: 14px;
+  line-height: 1.7;
 }
 
 .footer {
@@ -168,12 +182,12 @@ body {
   }
 
   .gallery {
-    columns: 2 140px;
-    column-gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
 
-  .tile {
-    margin-bottom: 10px;
+  .gallery-column {
+    gap: 10px;
   }
 
   .footer {
@@ -183,7 +197,7 @@ body {
 
 @media (max-width: 360px) {
   .gallery {
-    columns: 1;
+    grid-template-columns: 1fr;
   }
 }
 </style>
@@ -193,13 +207,20 @@ body {
 
 <header class="hero">
   <div class="small">A little world made for you</div>
-  <h1>Happy Birthday<br><span>Khushuu ♡</span></h1>
+
+  <h1>
+    Happy Birthday<br>
+    <span>Khushuu ♡</span>
+  </h1>
+
   <p>Every little moment, a beautiful memory.</p>
+
   <div class="heart">♥</div>
 </header>
 
 <main>
   <section class="section">
+
     <div class="section-heading">
       <div class="eyebrow">A collection of us</div>
       <h2>Our Little Memories</h2>
@@ -208,6 +229,7 @@ body {
     <div id="gallery" class="gallery">
       <div class="loading">Gathering our memories... ♡</div>
     </div>
+
   </section>
 </main>
 
@@ -216,107 +238,210 @@ body {
 </footer>
 
 <script>
+"use strict";
+
 const OWNER = "jainamshah0703";
 const REPOSITORY = "khushuuu_birthday";
-const FOLDER = "pics";
+const BRANCH = "main";
+const PHOTO_FOLDER = "pics";
 
 const gallery = document.getElementById("gallery");
 
 const IMAGE_EXTENSIONS = [
-  ".jpg", ".jpeg", ".png", ".webp",
-  ".gif", ".avif", ".bmp"
+  ".jpg",
+  ".jpeg",
+  ".png",
+  ".webp",
+  ".gif",
+  ".avif",
+  ".bmp"
 ];
 
-async function getFolderContents(path) {
-  const apiURL =
-    `https://api.github.com/repos/${OWNER}/${REPOSITORY}/contents/${path}`;
+/*
+  Fetch the complete repository tree in one request.
+  This automatically discovers images in nested folders.
+*/
+async function getRepositoryImages() {
 
-  const response = await fetch(apiURL);
+  const apiURL =
+    `https://api.github.com/repos/${OWNER}/${REPOSITORY}/git/trees/${BRANCH}?recursive=1`;
+
+  const response = await fetch(apiURL, {
+    headers: {
+      "Accept": "application/vnd.github+json"
+    },
+    cache: "no-cache"
+  });
 
   if (!response.ok) {
     throw new Error(
-      `GitHub API error: ${response.status}. Check that the repository is public.`
+      `GitHub returned ${response.status}. Check repository visibility and API access.`
     );
   }
 
-  return await response.json();
-}
+  const data = await response.json();
 
-async function findAllImages(folderPath) {
-  const contents = await getFolderContents(folderPath);
-  let images = [];
-
-  for (const item of contents) {
-    if (item.type === "dir") {
-      const nestedImages = await findAllImages(item.path);
-      images = images.concat(nestedImages);
-    }
-
-    if (
-      item.type === "file" &&
-      IMAGE_EXTENSIONS.some(ext =>
-        item.name.toLowerCase().endsWith(ext)
-      )
-    ) {
-      images.push(item.download_url);
-    }
+  if (data.truncated) {
+    throw new Error(
+      "GitHub returned an incomplete file listing. The repository is too large for one tree response."
+    );
   }
 
-  return images;
+  const prefix = PHOTO_FOLDER.toLowerCase() + "/";
+
+  return data.tree
+    .filter(item => {
+      if (item.type !== "blob") return false;
+
+      const path = item.path.toLowerCase();
+
+      if (!path.startsWith(prefix)) return false;
+
+      return IMAGE_EXTENSIONS.some(extension =>
+        path.endsWith(extension)
+      );
+    })
+    .map(item => {
+      const encodedPath = item.path
+        .split("/")
+        .map(part => encodeURIComponent(part))
+        .join("/");
+
+      return {
+        path: item.path,
+        url:
+          `https://raw.githubusercontent.com/${OWNER}/${REPOSITORY}/${BRANCH}/${encodedPath}`
+      };
+    });
 }
 
+/* Shuffle the image order */
+function shuffleImages(images) {
+
+  const shuffled = [...images];
+
+  for (let i = shuffled.length - 1; i > 0; i--) {
+
+    const j = Math.floor(Math.random() * (i + 1));
+
+    [shuffled[i], shuffled[j]] =
+      [shuffled[j], shuffled[i]];
+  }
+
+  return shuffled;
+}
+
+/* Create responsive masonry columns */
 function displayImages(images) {
+
   gallery.innerHTML = "";
 
-  if (images.length === 0) {
-    gallery.innerHTML =
-      '<div class="loading">No photos found in the pics folder. ♡</div>';
+  if (!images.length) {
+
+    const empty = document.createElement("div");
+
+    empty.className = "loading";
+    empty.textContent =
+      "No photos found. Add your photos inside the pics folder ♡";
+
+    gallery.appendChild(empty);
+
     return;
   }
 
-  images.forEach((imageURL, index) => {
+  const columnCount =
+    window.matchMedia("(max-width: 360px)").matches ? 1 :
+    window.matchMedia("(max-width: 700px)").matches ? 2 : 3;
+
+  const columns = [];
+
+  for (let i = 0; i < columnCount; i++) {
+
+    const column = document.createElement("div");
+
+    column.className = "gallery-column";
+
+    columns.push(column);
+
+    gallery.appendChild(column);
+  }
+
+  images.forEach((photo, index) => {
+
     const tile = document.createElement("div");
+
     tile.className = "tile";
 
     const image = document.createElement("img");
-    image.src = imageURL;
-    image.alt = "A beautiful memory";
+
+    image.src = photo.url;
+    image.alt = "";
     image.loading = index < 6 ? "eager" : "lazy";
     image.decoding = "async";
 
     image.onerror = () => {
       tile.remove();
+      console.error("Could not load image:", photo.path);
     };
 
     tile.appendChild(image);
-    gallery.appendChild(tile);
+
+    columns[index % columnCount].appendChild(tile);
+
   });
 }
 
+/* Load all photos */
 async function loadPhotoWall() {
+
   try {
-    const images = await findAllImages(FOLDER);
 
-    // Shuffle photos for a natural gallery layout.
-    for (let i = images.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [images[i], images[j]] = [images[j], images[i]];
-    }
+    gallery.innerHTML =
+      '<div class="loading">Gathering our memories... ♡</div>';
 
-    displayImages(images);
+    const images = await getRepositoryImages();
+
+    const shuffledImages = shuffleImages(images);
+
+    displayImages(shuffledImages);
+
+    console.log(
+      `Successfully found ${images.length} photos inside ${PHOTO_FOLDER}/`
+    );
+
   } catch (error) {
-    console.error(error);
 
-    gallery.innerHTML = `
-      <div class="loading">
-        Couldn't load the photos. Please check that your
-        GitHub repository is public and the pics folder exists.
-      </div>
-    `;
+    console.error("Photo gallery error:", error);
+
+    gallery.innerHTML = "";
+
+    const message = document.createElement("div");
+
+    message.className = "loading";
+
+    message.textContent =
+      "Our memories couldn't load right now. Please check your GitHub repository and try again. ♡";
+
+    gallery.appendChild(message);
+
   }
 }
 
+/* Reload masonry layout if screen size changes */
+let resizeTimer;
+
+window.addEventListener("resize", () => {
+
+  clearTimeout(resizeTimer);
+
+  resizeTimer = setTimeout(() => {
+    loadPhotoWall();
+  }, 400);
+
+});
+
 loadPhotoWall();
+
 </script>
 
 </body>
